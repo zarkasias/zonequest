@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: ZoneQuests
+## Notes: Shows only the quests for your current zone
+## Author: David Chambers
+## Version 0.1
+
+## SavedVariables: ZoneQuestsDB
+Core.lua
