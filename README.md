@@ -13,6 +13,7 @@ When you're questing in a zone, you only care about what you can do there. ZoneQ
 - **Gives you your setup back.** Your own tracked quests are saved when the filter turns on and restored when it turns off.
 - **Remembers your choice** between sessions.
 - **Combat-safe.** Tracker changes wait until you're out of combat.
+- Your choices win. Untrack a quest and it stays hidden; track one from another zone and it stays pinned until you untrack it.
 
 ## Installation
 
@@ -42,6 +43,7 @@ Check that you end up with `AddOns/ZoneQuests/ZoneQuests.toc`, not a folder nest
 | Click **Current zone only** | Turns the zone filter on or off                                       |
 | `/zq`                       | Same as clicking the checkbox                                         |
 | `/zq debug`                 | Prints your zone, map ID, filter state and the matched quests to chat |
+| `/zq reset`                 | Forgets hidden and pinned quests                                      |
 
 ## How it works
 

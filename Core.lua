@@ -1,6 +1,8 @@
 -- ZoneQuests
 -- Filters the quest tracker to the quests for your current zone.
 -- Toggle with the "Current zone only" checkbox above the tracker, or /zq.
+-- While the filter is on, your own choices win: untrack a quest and it stays
+-- hidden; track one from another zone and it stays pinned.
 
 local addonName, ns = ...
 
@@ -20,6 +22,31 @@ local function InitDB()
     if db.enabled == nil then
         db.enabled = false
     end
+    db.hidden = db.hidden or {} -- questID -> true: untracked by the player
+    db.pinned = db.pinned or {} -- questID -> true: tracked by the player
+end
+
+----------------------------------------
+-- Helpers
+----------------------------------------
+local function ToSet(list)
+    local set = {}
+    for _, value in ipairs(list) do
+        set[value] = true
+    end
+    return set
+end
+
+-- Every quest currently in the log, as a set.
+local function GetLogQuestIDs()
+    local set = {}
+    for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and info.questID then
+            set[info.questID] = true
+        end
+    end
+    return set
 end
 
 ----------------------------------------
@@ -81,10 +108,7 @@ local function SetWatchedQuests(ids)
         end
     end
 
-    local current = {}
-    for _, id in ipairs(GetWatchedQuestIDs()) do
-        current[id] = true
-    end
+    local current = ToSet(GetWatchedQuestIDs())
 
     for id in pairs(current) do
         if not wanted[id] then
@@ -96,6 +120,44 @@ local function SetWatchedQuests(ids)
         if not current[id] then
             C_QuestLog.AddQuestWatch(id)
         end
+    end
+end
+
+----------------------------------------
+-- Player choices
+-- Compare the tracker now with what we set last time. Anything that
+-- changed in between was the player's doing, so remember it.
+----------------------------------------
+local function LearnPlayerChoices(inLog)
+    if not db.lastApplied then return end
+
+    local current = ToSet(GetWatchedQuestIDs())
+
+    -- we tracked it, it's gone, and it's still in the log: the player untracked it
+    for id in pairs(db.lastApplied) do
+        if not current[id] and inLog[id] then
+            db.hidden[id] = true
+            db.pinned[id] = nil
+        end
+    end
+
+    -- we didn't track it, now it's tracked, and it was already in the log:
+    -- the player tracked it (newly accepted quests don't count)
+    for id in pairs(current) do
+        if not db.lastApplied[id] and db.lastLog and db.lastLog[id] then
+            db.pinned[id] = true
+            db.hidden[id] = nil
+        end
+    end
+end
+
+-- Forget choices for quests that have left the log (turned in or abandoned).
+local function PruneChoices(inLog)
+    for id in pairs(db.hidden) do
+        if not inLog[id] then db.hidden[id] = nil end
+    end
+    for id in pairs(db.pinned) do
+        if not inLog[id] then db.pinned[id] = nil end
     end
 end
 
@@ -121,15 +183,30 @@ local function ApplyFilter()
             db.savedWatches = GetWatchedQuestIDs()
         end
 
+        local inLog = GetLogQuestIDs()
+        LearnPlayerChoices(inLog)
+        PruneChoices(inLog)
+
         local ids = {}
         for _, quest in ipairs(GetZoneQuests(zone)) do
-            table.insert(ids, quest.questID)
+            if not db.hidden[quest.questID] then
+                table.insert(ids, quest.questID)
+            end
+        end
+        for id in pairs(db.pinned) do
+            table.insert(ids, id)
         end
         SetWatchedQuests(ids)
+
+        -- what the tracker shows now, so next time we can spot the player's changes
+        db.lastApplied = ToSet(GetWatchedQuestIDs())
+        db.lastLog = inLog
     elseif db.savedWatches then
         -- filter turned off: restore the player's own tracking
         SetWatchedQuests(db.savedWatches)
         db.savedWatches = nil
+        db.lastApplied = nil
+        db.lastLog = nil
     end
 end
 
@@ -175,27 +252,45 @@ end
 ----------------------------------------
 -- Debug: /zq debug
 ----------------------------------------
+local function CountKeys(t)
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    return n
+end
+
 local function PrintDebug()
     local zone = GetRealZoneText()
     local mapID = C_Map.GetBestMapForUnit("player")
     local quests = GetZoneQuests(zone)
 
     print(PREFIX .. zone .. " (map " .. tostring(mapID) .. "), "
-        .. #quests .. " quests, filter " .. (db.enabled and "ON" or "OFF"))
+        .. #quests .. " quests, filter " .. (db.enabled and "ON" or "OFF")
+        .. ", " .. CountKeys(db.hidden) .. " hidden, "
+        .. CountKeys(db.pinned) .. " pinned")
 
     for _, quest in ipairs(quests) do
-        print("  [" .. quest.level .. "] " .. quest.title)
+        local note = db.hidden[quest.questID] and "  (hidden)" or ""
+        print("  [" .. quest.level .. "] " .. quest.title .. note)
     end
 end
 
 ----------------------------------------
--- Slash command: /zq toggles, /zq debug prints details
+-- Slash command
+--   /zq        toggle the filter
+--   /zq debug  print details
+--   /zq reset  forget hidden and pinned quests
 ----------------------------------------
 SLASH_ZONEQUESTS1 = "/zq"
 SlashCmdList.ZONEQUESTS = function(msg)
     msg = strtrim(msg or ""):lower()
     if msg == "debug" then
         PrintDebug()
+    elseif msg == "reset" then
+        wipe(db.hidden)
+        wipe(db.pinned)
+        db.lastApplied = nil
+        print(PREFIX .. "hidden and pinned quests cleared")
+        ApplyFilter()
     else
         SetEnabled(not db.enabled)
         print(PREFIX .. "zone filter " .. (db.enabled and "ON" or "OFF"))
@@ -211,6 +306,7 @@ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 eventFrame:RegisterEvent("ZONE_CHANGED")
 eventFrame:RegisterEvent("QUEST_LOG_UPDATE")
+eventFrame:RegisterEvent("QUEST_WATCH_LIST_CHANGED")
 eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 eventFrame:SetScript("OnEvent", function(self, event, ...)
@@ -223,7 +319,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
             ApplyFilter()
         end
     else
-        -- zone changes, loading screens and quest log changes
+        -- zone changes, loading screens, quest log and tracker changes
         QueueRefresh()
     end
 end)

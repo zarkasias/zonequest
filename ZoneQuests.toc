@@ -2,7 +2,7 @@
 ## Title: ZoneQuests
 ## Notes: Shows only the quests for your current zone
 ## Author: David Chambers
-## Version 0.1
+## Version 0.2
 
 ## SavedVariables: ZoneQuestsDB
 Core.lua
